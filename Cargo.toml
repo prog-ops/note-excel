@@ -2,6 +2,7 @@
 name = "note-sheet"
 version = "0.1.0"
 edition = "2024"
+description = "A note grid with content-sized cells, comparisons, and mind-map links"
 
 [dependencies]
 eframe = "0.38.0"

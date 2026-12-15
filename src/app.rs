@@ -3,6 +3,10 @@
 use eframe::egui;
 
 use crate::addr::{CellAddr, column_name};
+use crate::draw::{
+    CellLink, apple_squircle, card_rect, distance_to_curve, mindmap_curve, mindmap_curve_to_point,
+    upsert_link,
+};
 use crate::formula::{Value, compare_sentence};
 use crate::layout::{
     ContentSize, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, GridMetrics, grid_metrics,
@@ -42,6 +46,14 @@ pub struct NoteApp {
     scroll_to: Option<CellAddr>,
     line_height: f32,
     formula_id: Option<egui::Id>,
+    links: Vec<CellLink>,
+    selected_link: Option<usize>,
+    link_drag: Option<LinkDrag>,
+}
+
+struct LinkDrag {
+    from: CellAddr,
+    to: egui::Pos2,
 }
 
 impl NoteApp {
@@ -59,6 +71,9 @@ impl NoteApp {
             scroll_to: None,
             line_height: CELL_FONT_SIZE + 3.0,
             formula_id: None,
+            links: Vec::new(),
+            selected_link: None,
+            link_drag: None,
         }
     }
 
@@ -95,6 +110,7 @@ impl NoteApp {
         }
         self.selection = addr;
         self.compare = None;
+        self.selected_link = None;
         self.draft = self.sheet.raw(addr);
         self.dirty = false;
         self.scroll_to = Some(addr);
@@ -106,6 +122,7 @@ impl NoteApp {
         }
         self.selection = offset_addr(self.selection, delta_col, delta_row);
         self.compare = None;
+        self.selected_link = None;
         self.draft = self.sheet.raw(self.selection);
         self.dirty = false;
         self.scroll_to = Some(self.selection);
@@ -197,9 +214,11 @@ impl NoteApp {
             });
         });
         ui.label(
-            egui::RichText::new("Cells keep a default size, then grow to fit what you type.")
-                .size(13.0)
-                .color(MUTED),
+            egui::RichText::new(
+                "Filled cells use an Apple continuous corner. Drag the dot to connect them.",
+            )
+            .size(13.0)
+            .color(MUTED),
         );
         ui.add_space(6.0);
     }
@@ -255,7 +274,7 @@ impl NoteApp {
                 &self.shown_value(other),
             )
         } else {
-            "Shift+Click a second cell to compare.  =A1+B1 joins text with a space (\"hai\" + \"dunia\" → \"hai dunia\") and adds numbers.  =A1=B1 compares.".to_string()
+            "Drag the dot on a cell to draw a mind-map curve.  Shift+Click compares.  =A1+B1 joins \"hello\" and \"world\".".to_string()
         };
         let color = if self.compare.is_some() { INK } else { MUTED };
         ui.label(egui::RichText::new(text).size(13.5).color(color));
@@ -285,7 +304,7 @@ impl NoteApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(
-                        "Type to edit  ·  Enter confirms  ·  Esc cancels  ·  Shift+Click compares",
+                        "Type to edit  ·  Enter confirms  ·  Esc cancels  ·  Delete removes the selected line",
                     )
                     .size(12.5)
                     .color(MUTED),
@@ -313,10 +332,10 @@ impl NoteApp {
             .show(&mut body_ui, |ui| {
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(metrics.total_width(), metrics.total_height()),
-                    egui::Sense::click(),
+                    egui::Sense::click_and_drag(),
                 );
-                self.paint_cells(ui, metrics, rect);
                 self.handle_grid_input(ui, metrics, rect, &response);
+                self.paint_cells(ui, metrics, rect);
                 if let Some(addr) = self.scroll_to.take() {
                     ui.scroll_to_rect(
                         cell_rect(metrics, addr, rect.min),
@@ -343,18 +362,23 @@ impl NoteApp {
             .filter(|pos| rect.contains(*pos))
             .and_then(|pos| metrics.hit(pos.x - rect.min.x, pos.y - rect.min.y));
 
-        for row in rows {
+        for row in rows.clone() {
             for col in cols.clone() {
                 let addr = CellAddr::new(col, row);
                 let cell = cell_rect(metrics, addr, rect.min);
-                let mut fill = CELL_BG;
-                if hover == Some(addr) && addr != self.selection && self.compare != Some(addr) {
+                let filled = self.cell_filled(addr);
+                let mut fill = if filled { PAPER } else { CELL_BG };
+                if !filled
+                    && hover == Some(addr)
+                    && addr != self.selection
+                    && self.compare != Some(addr)
+                {
                     fill = HOVER;
                 }
-                if self.compare == Some(addr) && addr != self.selection {
+                if !filled && self.compare == Some(addr) && addr != self.selection {
                     fill = CLAY_WASH;
                 }
-                if addr == self.selection {
+                if !filled && addr == self.selection {
                     fill = TEAL_WASH;
                 }
                 painter.rect_filled(cell, 0.0, fill);
@@ -364,32 +388,27 @@ impl NoteApp {
                     egui::Stroke::new(1.0, GRID),
                     egui::StrokeKind::Inside,
                 );
-
-                let text = self.cell_text(addr);
-                if !text.is_empty() {
-                    paint_cell_text(
-                        &painter,
-                        cell,
-                        &text,
-                        self.text_color(addr, &text),
-                        self.line_height,
-                    );
+                if !filled {
+                    continue;
                 }
-                if self.sheet.raw(addr).starts_with('=') && !(self.dirty && addr == self.selection)
-                {
-                    painter.circle_filled(cell.left_top() + egui::vec2(6.0, 6.0), 2.4, TEAL);
-                }
+                self.paint_filled_card(&painter, addr, cell, hover);
             }
         }
 
-        let selected = cell_rect(metrics, self.selection, rect.min);
-        painter.rect_stroke(
-            selected,
-            0.0,
-            egui::Stroke::new(2.0, TEAL),
-            egui::StrokeKind::Inside,
-        );
-        if let Some(other) = self.compare.filter(|addr| *addr != self.selection) {
+        self.paint_links(&painter, metrics, rect.min);
+        self.paint_knots(&painter, metrics, rect.min, hover);
+
+        if !self.cell_filled(self.selection) {
+            painter.rect_stroke(
+                cell_rect(metrics, self.selection, rect.min),
+                0.0,
+                egui::Stroke::new(2.0, TEAL),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if let Some(other) = self.compare.filter(|addr| *addr != self.selection)
+            && !self.cell_filled(other)
+        {
             painter.rect_stroke(
                 cell_rect(metrics, other, rect.min),
                 0.0,
@@ -397,6 +416,180 @@ impl NoteApp {
                 egui::StrokeKind::Inside,
             );
         }
+    }
+
+    fn paint_filled_card(
+        &self,
+        painter: &egui::Painter,
+        addr: CellAddr,
+        cell: egui::Rect,
+        hover: Option<CellAddr>,
+    ) {
+        let card = card_rect(cell);
+        let text = self.cell_text(addr);
+        let mut fill = egui::Color32::from_rgb(255, 253, 248);
+        if hover == Some(addr) && addr != self.selection && self.compare != Some(addr) {
+            fill = egui::Color32::from_rgb(255, 249, 241);
+        }
+        if self.compare == Some(addr) && addr != self.selection {
+            fill = egui::Color32::from_rgb(250, 243, 236);
+        }
+        if addr == self.selection {
+            fill = egui::Color32::from_rgb(236, 246, 244);
+        }
+        let stroke = if addr == self.selection {
+            egui::Stroke::new(2.0, TEAL)
+        } else if self.compare == Some(addr) {
+            egui::Stroke::new(2.0, CLAY)
+        } else {
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(214, 204, 186))
+        };
+        let shape = apple_squircle(card);
+        let shadow = shape
+            .iter()
+            .map(|point| *point + egui::vec2(0.0, 1.5))
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            shadow,
+            egui::Color32::from_rgba_unmultiplied_const(42, 38, 34, 24),
+            egui::Stroke::NONE,
+        ));
+        painter.add(egui::Shape::convex_polygon(shape, fill, stroke));
+        let formula =
+            self.sheet.raw(addr).starts_with('=') && !(self.dirty && addr == self.selection);
+        let text_rect = if formula {
+            card.shrink2(egui::vec2(10.0, 1.0))
+        } else {
+            card.shrink(1.0)
+        };
+        paint_cell_text(
+            painter,
+            text_rect,
+            &text,
+            self.text_color(addr, &text),
+            self.line_height,
+        );
+        if formula {
+            painter.circle_filled(egui::pos2(card.left() + 9.0, card.center().y), 2.3, TEAL);
+        }
+    }
+
+    fn paint_links(&self, painter: &egui::Painter, metrics: &GridMetrics, origin: egui::Pos2) {
+        for (index, link) in self.links.iter().enumerate() {
+            let curve = mindmap_curve(
+                self.anchor_rect(link.from, metrics, origin),
+                self.anchor_rect(link.to, metrics, origin),
+            );
+            paint_branch(painter, curve.points, self.selected_link == Some(index));
+        }
+        if let Some(drag) = &self.link_drag {
+            let from = self.anchor_rect(drag.from, metrics, origin);
+            let curve = match self.hit_addr(drag.to, metrics, origin) {
+                Some(addr) if addr != drag.from => {
+                    mindmap_curve(from, self.anchor_rect(addr, metrics, origin))
+                }
+                _ => mindmap_curve_to_point(from, drag.to),
+            };
+            paint_branch(painter, curve.points, false);
+        }
+    }
+
+    fn paint_knots(
+        &self,
+        painter: &egui::Painter,
+        metrics: &GridMetrics,
+        origin: egui::Pos2,
+        hover: Option<CellAddr>,
+    ) {
+        paint_knot(
+            painter,
+            knot_pos(self.anchor_rect(self.selection, metrics, origin)),
+            true,
+        );
+        if let Some(addr) = hover.filter(|addr| *addr != self.selection) {
+            paint_knot(
+                painter,
+                knot_pos(self.anchor_rect(addr, metrics, origin)),
+                false,
+            );
+        }
+    }
+
+    fn cell_filled(&self, addr: CellAddr) -> bool {
+        !self.cell_text(addr).is_empty()
+    }
+
+    fn hit_addr(
+        &self,
+        pos: egui::Pos2,
+        metrics: &GridMetrics,
+        origin: egui::Pos2,
+    ) -> Option<CellAddr> {
+        metrics.hit(pos.x - origin.x, pos.y - origin.y)
+    }
+
+    fn anchor_rect(&self, addr: CellAddr, metrics: &GridMetrics, origin: egui::Pos2) -> egui::Rect {
+        let cell = cell_rect(metrics, addr, origin);
+        if self.cell_filled(addr) {
+            card_rect(cell)
+        } else {
+            cell.shrink(2.0)
+        }
+    }
+
+    fn knot_addr_at(
+        &self,
+        pos: egui::Pos2,
+        metrics: &GridMetrics,
+        origin: egui::Pos2,
+    ) -> Option<CellAddr> {
+        let mut best = None;
+        let mut best_distance = 10.0;
+        for addr in [Some(self.selection), self.hit_addr(pos, metrics, origin)]
+            .into_iter()
+            .flatten()
+        {
+            let distance = knot_pos(self.anchor_rect(addr, metrics, origin)).distance(pos);
+            if distance <= best_distance {
+                best_distance = distance;
+                best = Some(addr);
+            }
+        }
+        best
+    }
+
+    fn inside_filled_card(
+        &self,
+        pos: egui::Pos2,
+        metrics: &GridMetrics,
+        origin: egui::Pos2,
+    ) -> bool {
+        let Some(addr) = self.hit_addr(pos, metrics, origin) else {
+            return false;
+        };
+        self.cell_filled(addr) && card_rect(cell_rect(metrics, addr, origin)).contains(pos)
+    }
+
+    fn hit_link(
+        &self,
+        pos: egui::Pos2,
+        metrics: &GridMetrics,
+        origin: egui::Pos2,
+    ) -> Option<usize> {
+        let mut best = None;
+        let mut best_distance = 8.0;
+        for (index, link) in self.links.iter().enumerate() {
+            let curve = mindmap_curve(
+                self.anchor_rect(link.from, metrics, origin),
+                self.anchor_rect(link.to, metrics, origin),
+            );
+            let distance = distance_to_curve(curve.points, pos);
+            if distance < best_distance {
+                best_distance = distance;
+                best = Some(index);
+            }
+        }
+        best
     }
 
     fn text_color(&self, addr: CellAddr, text: &str) -> egui::Color32 {
@@ -423,16 +616,50 @@ impl NoteApp {
             response.request_focus();
             self.focus_grid = false;
         }
-        if let Some(pos) = response.interact_pointer_pos()
-            && let Some(addr) = metrics.hit(pos.x - rect.min.x, pos.y - rect.min.y)
+        let pointer = response.interact_pointer_pos();
+        if response.drag_started()
+            && self.link_drag.is_none()
+            && let Some(pos) = pointer
+        {
+            let alt = ui.input(|input| input.modifiers.alt);
+            if let Some(from) = self.knot_addr_at(pos, metrics, rect.min) {
+                self.link_drag = Some(LinkDrag { from, to: pos });
+            } else if alt && let Some(from) = self.hit_addr(pos, metrics, rect.min) {
+                self.link_drag = Some(LinkDrag { from, to: pos });
+            }
+        }
+        if response.dragged()
+            && let Some(pos) = pointer
+            && let Some(drag) = &mut self.link_drag
+        {
+            drag.to = pos;
+        }
+        let finished_drag = response.drag_stopped() && self.link_drag.is_some();
+        if finished_drag
+            && let Some(drag) = self.link_drag.take()
+            && let Some(addr) = self.hit_addr(drag.to, metrics, rect.min)
+            && let Some(index) = upsert_link(&mut self.links, drag.from, addr)
+        {
+            self.selected_link = Some(index);
+        }
+        if let Some(pos) = pointer
+            && let Some(addr) = self.hit_addr(pos, metrics, rect.min)
         {
             let shift = ui.input(|input| input.modifiers.shift);
             if response.double_clicked() {
                 self.select(addr, false);
                 self.begin_edit();
-            } else if response.clicked() {
-                self.select(addr, shift);
+            } else if response.clicked() && !finished_drag {
+                let link = self.hit_link(pos, metrics, rect.min);
+                if link.is_some() && !self.inside_filled_card(pos, metrics, rect.min) {
+                    self.selected_link = link;
+                } else {
+                    self.select(addr, shift);
+                }
             }
+        }
+        if pointer.is_some_and(|pos| self.knot_addr_at(pos, metrics, rect.min).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
         let formula_focused = self
@@ -460,7 +687,13 @@ impl NoteApp {
             input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                 || input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
         }) {
-            self.clear_selected();
+            if let Some(index) = self.selected_link.take() {
+                if index < self.links.len() {
+                    self.links.remove(index);
+                }
+            } else {
+                self.clear_selected();
+            }
             return;
         }
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2)) {
@@ -527,10 +760,8 @@ impl NoteApp {
     ) {
         let painter = ui.painter();
         // Mine: headers share the scroll viewport so letters stay lined up with the cells.
-        let corner = egui::Rect::from_min_max(
-            inner.min - egui::vec2(HEADER_W, HEADER_H),
-            inner.min,
-        );
+        let corner =
+            egui::Rect::from_min_max(inner.min - egui::vec2(HEADER_W, HEADER_H), inner.min);
         let col_header = egui::Rect::from_min_max(
             egui::pos2(inner.min.x, inner.min.y - HEADER_H),
             egui::pos2(inner.max.x, inner.min.y),
@@ -632,6 +863,37 @@ fn cell_font() -> egui::FontId {
 fn cell_rect(metrics: &GridMetrics, addr: CellAddr, origin: egui::Pos2) -> egui::Rect {
     let (x0, y0, x1, y1) = metrics.cell_rect(addr, origin.x, origin.y);
     egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1))
+}
+
+fn knot_pos(anchor: egui::Rect) -> egui::Pos2 {
+    egui::pos2(anchor.right(), anchor.center().y)
+}
+
+fn paint_knot(painter: &egui::Painter, center: egui::Pos2, primary: bool) {
+    let radius = if primary { 6.0 } else { 4.5 };
+    painter.circle_filled(center, radius, CELL_BG);
+    painter.circle_stroke(center, radius, egui::Stroke::new(2.0, TEAL));
+    painter.circle_filled(center, 2.0, TEAL);
+}
+
+fn paint_branch(painter: &egui::Painter, points: [egui::Pos2; 4], selected: bool) {
+    let stroke = |width: f32, color: egui::Color32| {
+        egui::epaint::CubicBezierShape::from_points_stroke(
+            points,
+            false,
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(width, color),
+        )
+    };
+    painter.add(stroke(
+        if selected { 7.0 } else { 5.0 },
+        egui::Color32::from_rgba_unmultiplied_const(47, 111, 106, 42),
+    ));
+    painter.add(stroke(if selected { 2.7 } else { 2.05 }, TEAL));
+    for end in [points[0], points[3]] {
+        painter.circle_filled(end, 3.3, CELL_BG);
+        painter.circle_stroke(end, 3.3, egui::Stroke::new(1.7, TEAL));
+    }
 }
 
 fn paint_cell_text(

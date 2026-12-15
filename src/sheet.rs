@@ -1,5 +1,5 @@
 // Mine: cell storage and recalculation.
-// Drawing a line from cell to cell comes later; addresses stay stable for that.
+// Mind-map lines between cells are drawn by the UI. They are not formula values.
 
 use crate::addr::CellAddr;
 use crate::formula::{CellSource, EvalError, Value, interpret};
@@ -123,8 +123,8 @@ mod tests {
     #[test]
     fn note_concat_and_numeric_add_live_on_the_sheet() {
         let mut sheet = Sheet::new(COL_COUNT, ROW_COUNT);
-        sheet.set(addr("A1"), "hai".into());
-        sheet.set(addr("B1"), "dunia".into());
+        sheet.set(addr("A1"), "hello".into());
+        sheet.set(addr("B1"), "world".into());
         sheet.set(addr("C1"), "=A1+B1".into());
         sheet.set(addr("A2"), "10".into());
         sheet.set(addr("B2"), "4".into());
@@ -133,7 +133,7 @@ mod tests {
         sheet.set(addr("E1"), "=A1<>B1".into());
         sheet.set(addr("D2"), "=A2>B2".into());
 
-        assert_eq!(sheet.display(addr("C1")), "hai dunia");
+        assert_eq!(sheet.display(addr("C1")), "hello world");
         assert_eq!(sheet.display(addr("C2")), "14");
         assert_eq!(sheet.display(addr("D1")), "FALSE");
         assert_eq!(sheet.display(addr("E1")), "TRUE");
@@ -143,11 +143,11 @@ mod tests {
     #[test]
     fn clearing_a_cell_updates_dependents() {
         let mut sheet = Sheet::new(4, 4);
-        sheet.set(addr("A1"), "hai".into());
-        sheet.set(addr("B1"), "dunia".into());
+        sheet.set(addr("A1"), "hello".into());
+        sheet.set(addr("B1"), "world".into());
         sheet.set(addr("C1"), "=A1+B1".into());
         sheet.set(addr("B1"), String::new());
-        assert_eq!(sheet.display(addr("C1")), "hai");
+        assert_eq!(sheet.display(addr("C1")), "hello");
         assert_eq!(sheet.raw(addr("B1")), "");
     }
 

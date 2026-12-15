@@ -1,6 +1,6 @@
 // Mine: spreadsheet formulas.
 // `+` adds numbers. When either side is text, `+` joins the words with a space,
-// so "hai" + "dunia" becomes "hai dunia". Comparisons return TRUE or FALSE.
+// so "hello" + "world" becomes "hello world". Comparisons return TRUE or FALSE.
 
 use crate::addr::CellAddr;
 use std::cmp::Ordering;
@@ -772,7 +772,7 @@ fn as_number(value: &Value) -> Option<f64> {
 }
 
 /// Numbers, booleans, and empty cells compare numerically.
-/// Plain words stay words, so "hai" and "dunia" compare as text.
+/// Plain words stay words, so "hello" and "world" compare as text.
 fn numeric_kind(value: &Value) -> Option<f64> {
     match value {
         Value::Text(text) => parse_user_number(text),
@@ -817,21 +817,21 @@ mod tests {
     }
 
     #[test]
-    fn hai_plus_dunia_joins_with_a_space() {
+    fn hello_plus_world_joins_with_a_space() {
         let value = eval_raw(
             "=A1+B1",
             &[
-                ("A1", Value::Text("hai".into())),
-                ("B1", Value::Text("dunia".into())),
+                ("A1", Value::Text("hello".into())),
+                ("B1", Value::Text("world".into())),
             ],
         );
-        assert_eq!(value.display(), "hai dunia");
+        assert_eq!(value.display(), "hello world");
     }
 
     #[test]
     fn explicit_space_is_not_doubled() {
-        let value = eval_raw("=\"hai\"+\" \"+\"dunia\"", &[]);
-        assert_eq!(value.display(), "hai dunia");
+        let value = eval_raw("=\"hello\"+\" \"+\"world\"", &[]);
+        assert_eq!(value.display(), "hello world");
     }
 
     #[test]
@@ -839,22 +839,22 @@ mod tests {
         let value = eval_raw(
             "=A1+B1+C1",
             &[
-                ("A1", Value::Text("hai".into())),
-                ("B1", Value::Text("dunia".into())),
-                ("C1", Value::Text("indah".into())),
+                ("A1", Value::Text("hello".into())),
+                ("B1", Value::Text("world".into())),
+                ("C1", Value::Text("today".into())),
             ],
         );
-        assert_eq!(value.display(), "hai dunia indah");
+        assert_eq!(value.display(), "hello world today");
         assert_eq!(
             eval_raw(
                 "=A1&B1",
                 &[
-                    ("A1", Value::Text("hai".into())),
-                    ("B1", Value::Text("dunia".into()))
+                    ("A1", Value::Text("hello".into())),
+                    ("B1", Value::Text("world".into()))
                 ]
             )
             .display(),
-            "haidunia"
+            "helloworld"
         );
     }
 
@@ -874,7 +874,7 @@ mod tests {
         assert_eq!(eval_raw("=-5+2", &[]).display(), "-3");
         assert_eq!(eval_raw("=8/2", &[]).display(), "4");
         assert_eq!(eval_raw("=1/0", &[]), Value::Error(EvalError::Div0));
-        assert_eq!(eval_raw("=\"hai\"-1", &[]), Value::Error(EvalError::Value));
+        assert_eq!(eval_raw("=\"hello\"-1", &[]), Value::Error(EvalError::Value));
     }
 
     #[test]
@@ -882,22 +882,22 @@ mod tests {
         let value = eval_raw(
             "=A1+B1",
             &[
-                ("A1", Value::Text("sku".into())),
+                ("A1", Value::Text("item".into())),
                 ("B1", Value::Number(12.0)),
             ],
         );
-        assert_eq!(value.display(), "sku 12");
+        assert_eq!(value.display(), "item 12");
     }
 
     #[test]
     fn cells_can_be_compared() {
         let words = [
-            ("A1", Value::Text("hai".into())),
-            ("B1", Value::Text("dunia".into())),
+            ("A1", Value::Text("hello".into())),
+            ("B1", Value::Text("world".into())),
         ];
         assert_eq!(eval_raw("=A1=B1", &words).display(), "FALSE");
         assert_eq!(eval_raw("=A1<>B1", &words).display(), "TRUE");
-        assert_eq!(eval_raw("=A1>B1", &words).display(), "TRUE");
+        assert_eq!(eval_raw("=A1<B1", &words).display(), "TRUE");
         assert_eq!(
             eval_raw(
                 "=A2>B2",
@@ -909,19 +909,19 @@ mod tests {
         assert_eq!(
             compare_sentence(
                 "A1",
-                &Value::Text("hai".into()),
+                &Value::Text("hello".into()),
                 "B1",
-                &Value::Text("dunia".into())
+                &Value::Text("world".into())
             ),
-            "A1 is greater than B1 · \"hai\" > \"dunia\""
+            "A1 is less than B1 · \"hello\" < \"world\""
         );
     }
 
     #[test]
     fn aggregates_and_errors() {
         let cells = [
-            ("A1", Value::Text("hai".into())),
-            ("B1", Value::Text("dunia".into())),
+            ("A1", Value::Text("hello".into())),
+            ("B1", Value::Text("world".into())),
             ("A2", Value::Number(10.0)),
             ("B2", Value::Number(4.0)),
         ];
@@ -929,7 +929,7 @@ mod tests {
         assert_eq!(eval_raw("=AVERAGE(A2,B2)", &cells).display(), "7");
         assert_eq!(eval_raw("=MIN(A2:B2)", &cells).display(), "4");
         assert_eq!(eval_raw("=MAX(A2:B2)", &cells).display(), "10");
-        assert_eq!(eval_raw("=CONCAT(A1,B1)", &cells).display(), "hai dunia");
+        assert_eq!(eval_raw("=CONCAT(A1,B1)", &cells).display(), "hello world");
         assert_eq!(eval_raw("=COUNT(A1:B2)", &cells).display(), "2");
         assert_eq!(eval_raw("=COUNTA(A1:B2)", &cells).display(), "4");
         assert_eq!(
@@ -943,8 +943,8 @@ mod tests {
     #[test]
     fn literals_and_forced_text() {
         assert_eq!(
-            interpret("hai", &mut source(&[])),
-            Value::Text("hai".into())
+            interpret("hello", &mut source(&[])),
+            Value::Text("hello".into())
         );
         assert_eq!(interpret(" 10 ", &mut source(&[])), Value::Number(10.0));
         assert_eq!(interpret("'5", &mut source(&[])), Value::Text("5".into()));

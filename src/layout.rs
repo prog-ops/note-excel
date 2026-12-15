@@ -1,5 +1,5 @@
 // Mine: default cell size, then grow a column or row when content needs the room.
-// GridMetrics::cell_rect is the anchor a later "line from cell to cell" feature can use.
+// GridMetrics::cell_rect is the anchor mind-map curves use between cells.
 
 use crate::addr::CellAddr;
 use std::collections::HashMap;

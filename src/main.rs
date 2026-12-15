@@ -2,6 +2,7 @@
 
 mod addr;
 mod app;
+mod draw;
 mod formula;
 mod layout;
 mod sheet;
