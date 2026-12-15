@@ -1,0 +1,17 @@
+# Mine: dependencies, caches, and build output
+
+# Build folders
+/target/
+/build/
+/dist/
+/out/
+
+# Vendored dependencies (cargo vendor)
+/vendor/
+
+# Caches
+.cache/
+**/.cache/
+*.rs.bk
+*.pdb
+.sccache/
